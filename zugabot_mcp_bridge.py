@@ -50,7 +50,11 @@ if not A2A_TOKEN:
 # delegate call -- while `list_zugabot_skills` keeps working, because the Agent
 # Card is unauthenticated. That asymmetry is confusing enough to be worth
 # naming at startup rather than leaving to be discovered mid-task.
-TOKEN_IS_PLACEHOLDER = A2A_TOKEN.startswith("${") and A2A_TOKEN.endswith("}")
+def _is_placeholder(token: str) -> bool:
+    return token.startswith("${") and token.endswith("}")
+
+
+TOKEN_IS_PLACEHOLDER = _is_placeholder(A2A_TOKEN)
 if TOKEN_IS_PLACEHOLDER:
     # Warn, do NOT exit: the Agent Card is unauthenticated, so
     # `list_zugabot_skills` still works and is still worth serving. Only the
@@ -101,6 +105,11 @@ async def _a2a_rpc(method: str, params: dict[str, Any]) -> dict[str, Any]:
     try:
         async with httpx.AsyncClient(timeout=A2A_TIMEOUT_S) as http:
             r = await http.post(f"{A2A_URL}/a2a", json=payload, headers=HEADERS)
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.UnsupportedProtocol) as exc:
+        raise RuntimeError(
+            f"Cannot reach Zugabot at {A2A_URL}/a2a ({type(exc).__name__}); nothing was sent. "
+            "Check ZUGABOT_A2A_URL and that the Zugabot backend is running."
+        ) from None
     except httpx.TimeoutException:
         raise RuntimeError(
             f"Zugabot did not answer within {A2A_TIMEOUT_S:.0f}s at {A2A_URL}/a2a. "
@@ -109,8 +118,9 @@ async def _a2a_rpc(method: str, params: dict[str, Any]) -> dict[str, Any]:
         ) from None
     except httpx.RequestError as exc:
         raise RuntimeError(
-            f"Cannot reach Zugabot at {A2A_URL}/a2a ({type(exc).__name__}). "
-            "Check ZUGABOT_A2A_URL and that the Zugabot backend is running."
+            f"The connection to Zugabot dropped after the task was sent ({type(exc).__name__}). "
+            "It may already have run or still be running: check before you send it "
+            "again, so the work is not done twice."
         ) from None
 
     if r.status_code == 401:
@@ -176,6 +186,8 @@ async def delegate_to_zugabot(skill: str, prompt: str) -> str:
         skill: Agent-Card skill id (e.g. "run_zug_command"). Fetch the card with
             `list_zugabot_skills` to see what's available.
         prompt: Free-text input passed as the user message.
+
+    A task that Zugabot reports as failed comes back as an error, with its text.
     """
     task = await _a2a_rpc(
         "SendMessage",
@@ -184,7 +196,10 @@ async def delegate_to_zugabot(skill: str, prompt: str) -> str:
             "message": {"role": "user", "parts": [{"kind": "text", "text": prompt}]},
         },
     )
-    return _extract_text(task)
+    text = _extract_text(task)
+    if (task.get("status") or {}).get("state") == "failed":
+        raise RuntimeError(text if text.startswith("[task failed]") else f"[task failed] {text}")
+    return text
 
 
 @mcp.tool()
@@ -245,6 +260,11 @@ async def _library_get(route: str, params: dict[str, Any]) -> Any:
     return _parse_json_or_raise(r, "Library")
 
 
+def _every_note(glob: str) -> str:
+    """The server matches with fnmatch, where "**/*.md" needs a slash and so skips top-level notes."""
+    return "*.md" if glob == "**/*.md" else glob
+
+
 @mcp.tool()
 async def library_ask(question: str, k: int = 5) -> str:
     """Ask Zugabot's Library (his Obsidian vault) a question by meaning.
@@ -256,14 +276,20 @@ async def library_ask(question: str, k: int = 5) -> str:
 
 
 @mcp.tool()
-async def library_grep(pattern: str, glob: str = "**/*.md") -> str:
-    """Regex search over every vault note, logs included. Returns path, line, text."""
+async def library_grep(pattern: str, glob: str = "*.md") -> str:
+    """Regex search over every vault note, logs included. Returns path, line, text.
+
+    glob: `*` also matches across folders, so "*.md" is every note and
+    "Atlas/*.md" is everything under Atlas.
+    """
+    glob = _every_note(glob)
     return json.dumps(await _library_get("grep", {"pattern": pattern, "glob": glob}), indent=2)
 
 
 @mcp.tool()
 async def library_find(glob: str) -> str:
-    """List vault-relative note paths matching a glob, e.g. ``Atlas/*.md``."""
+    """List vault-relative note paths matching a glob, e.g. ``Atlas/*.md`` (``*`` also crosses folders)."""
+    glob = _every_note(glob)
     return json.dumps(await _library_get("find", {"glob": glob}), indent=2)
 
 

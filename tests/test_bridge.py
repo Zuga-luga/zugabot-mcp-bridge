@@ -140,8 +140,79 @@ def test_a2a_rpc_timeout_is_not_a_raw_httpx_error(patch_client):
 
 def test_a2a_rpc_connection_error_is_wrapped(patch_client):
     patch_client(raises=bridge.httpx.ConnectError("refused"))
-    with pytest.raises(RuntimeError, match="Cannot reach Zugabot"):
+    with pytest.raises(RuntimeError, match="Cannot reach Zugabot.*nothing was sent"):
         run(bridge._a2a_rpc("SendMessage", {}))
+
+
+@pytest.mark.parametrize("exc", ["ConnectTimeout", "UnsupportedProtocol"])
+def test_a2a_rpc_never_connected_says_nothing_was_sent(patch_client, exc):
+    patch_client(raises=getattr(bridge.httpx, exc)("slow, or no http:// in the address"))
+    with pytest.raises(RuntimeError, match="nothing was sent"):
+        run(bridge._a2a_rpc("SendMessage", {}))
+
+
+@pytest.mark.parametrize("exc", ["ReadError", "RemoteProtocolError", "WriteError"])
+def test_a2a_rpc_dropped_connection_warns_the_work_may_have_run(patch_client, exc):
+    patch_client(raises=getattr(bridge.httpx, exc)("dropped"))
+    with pytest.raises(RuntimeError, match="may already have run"):
+        run(bridge._a2a_rpc("SendMessage", {}))
+
+
+# -------------------------------------------------- delegate_to_zugabot ----
+
+def _task(state, text):
+    return {"result": {"status": {"state": state},
+                       "artifacts": [{"parts": [{"kind": "text", "text": text}]}]}}
+
+
+def test_failed_task_with_text_is_an_error(patch_client):
+    """The server puts the reason in the artifact text, so it used to read as a normal answer."""
+    patch_client(FakeResponse(payload=_task("failed", "[skill x error] boom")))
+    with pytest.raises(RuntimeError, match=r"\[task failed\] \[skill x error\] boom"):
+        run(bridge.delegate_to_zugabot("x", "go"))
+
+
+def test_completed_task_returns_its_text(patch_client):
+    patch_client(FakeResponse(payload=_task("completed", "done")))
+    assert run(bridge.delegate_to_zugabot("x", "go")) == "done"
+
+
+# -------------------------------------------------------------- library ----
+
+@pytest.fixture
+def library(monkeypatch):
+    calls = []
+
+    async def fake(route, params):
+        calls.append((route, params))
+        return {"ok": route}
+    monkeypatch.setattr(bridge, "_library_get", fake)
+    return calls
+
+
+def test_library_tools_call_their_routes(library):
+    assert json.loads(run(bridge.library_ask("why", 3))) == {"ok": "ask"}
+    run(bridge.library_grep("x"))
+    run(bridge.library_find("Atlas/*.md"))
+    assert library == [("ask", {"q": "why", "k": 3}), ("grep", {"pattern": "x", "glob": "*.md"}),
+                       ("find", {"glob": "Atlas/*.md"})]
+
+
+def test_default_note_search_reaches_top_level_notes(library):
+    """The server filters with fnmatch."""
+    import fnmatch
+    run(bridge.library_grep("x"))
+    run(bridge.library_grep("x", "**/*.md"))
+    run(bridge.library_find("**/*.md"))
+    for _, params in library:
+        assert fnmatch.fnmatch("Home.md", params["glob"]) and fnmatch.fnmatch("a/b/c.md", params["glob"])
+
+
+@pytest.mark.parametrize("status,match", [(401, "auth rejected"), (400, "HTTP 400")])
+def test_library_http_errors_are_reported(patch_client, status, match):
+    patch_client(FakeResponse(status_code=status, payload={}, text="bad"))
+    with pytest.raises(RuntimeError, match=match):
+        run(bridge.library_ask("why"))
 
 
 def test_a2a_rpc_rpc_error_is_reported(patch_client):
@@ -247,7 +318,7 @@ def test_placeholder_token_is_detected():
     for raw, expected in (("${ZUGABOT_A2A_TOKEN}", True),
                           ("real-token:secret", False),
                           ("${partial", False)):
-        assert (raw.startswith("${") and raw.endswith("}")) is expected
+        assert bridge._is_placeholder(raw) is expected
 
 
 def test_url_trailing_slash_is_stripped():

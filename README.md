@@ -6,7 +6,7 @@ client sees ordinary MCP tools; this process translates each tool call into
 an A2A JSON-RPC `SendMessage` under the hood.
 
 ```
-Claude Code ──stdio MCP──► zugabot_mcp_bridge.py ──HTTPS A2A──► zugabot.ai/a2a
+Claude Code ──stdio MCP──► zugabot_mcp_bridge.py ──HTTP(S) A2A─► zugabot.ai/a2a
    (your PC)                    (your PC)                         (remote)
 ```
 
@@ -93,6 +93,9 @@ claude mcp list | grep zugabot
 |-------------------------|---------------------------------------------------------------|
 | `delegate_to_zugabot`   | Run a Zugabot skill. Args: `skill`, `prompt`.                 |
 | `list_zugabot_skills`   | Fetch Zugabot's Agent Card and list available skills.         |
+| `library_ask`           | Search Zugabot's notes by meaning. Args: `question`, `k`.     |
+| `library_grep`          | Regex search over every note. Args: `pattern`, `glob`.        |
+| `library_find`          | List note paths. `glob`: `*` also crosses folders.            |
 
 Example Claude Code prompts once wired:
 
@@ -107,15 +110,18 @@ Example Claude Code prompts once wired:
 |-------------------------------------------|-----------------------------------------------------------|
 | `ERROR: set ZUGABOT_A2A_TOKEN`            | Env var missing in the shell you launched Claude from.    |
 | `auth rejected — check ZUGABOT_A2A_TOKEN` | Wrong `client_id:secret`, or operator revoked your seat.  |
-| `A2A error -32004`                        | Skill id doesn't exist — re-run `list_zugabot_skills`.    |
-| `A2A error -32020`                        | Daily budget exhausted for your seat. Wait or escalate.   |
-| `httpx.ReadTimeout`                       | Long skill call — try again or ask for streaming support. |
+| `[task failed] unknown skill`             | Skill id doesn't exist: re-run `list_zugabot_skills`.     |
+| `[task failed] ...`                       | The skill ran and failed; the text says why.              |
+| `did not answer within 300s`              | It may still be running. Check before you send it again.  |
+| `connection ... dropped`                  | It may already have run. Check before you send it again.  |
 
 ## Security notes
 
 - The bridge has **no local secrets** other than the env var you set. Nothing
   is written to disk.
-- All traffic to Zugabot is HTTPS. The server logs every call by `client_id`.
+- Traffic uses whatever `ZUGABOT_A2A_URL` says. A plain `http://` address on your own network is NOT
+  encrypted, and the token travels with every call: use `https://` anywhere else.
+- The server logs every call by `client_id`.
 - Rotating your secret = ask the Zugabot operator to re-issue; update your env.
 
 ## Protocol references
