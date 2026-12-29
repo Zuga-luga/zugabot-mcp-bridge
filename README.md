@@ -10,19 +10,28 @@ Claude Code ──stdio MCP──► zugabot_mcp_bridge.py ──HTTP(S) A2A─�
    (your PC)                    (your PC)                         (remote)
 ```
 
-## What you need from the Zugabot operator
+## Who can use this: the operator only
 
-1. Your `client_id` (e.g. `friend-pc`)
-2. Your `client_secret`
-3. The operator's Zugabot A2A URL — **not** `https://zugabot.ai`. Verified
+There is one A2A key for a whole Zugabot, and no per-person accounts. The
+server compares the token you send with its single `ZUGABOT_A2A_TOKEN`. That
+key runs Zugabot's skills and also reads its notes (the `library_*` tools).
+
+**Never share it.** Anyone who has it has the same access as you, the server
+cannot tell you apart, and the only way to cut someone off is to change the key
+everywhere it is used.
+
+## What you need
+
+1. The operator key: the value of the server's `ZUGABOT_A2A_TOKEN`
+2. Zugabot's A2A URL — **not** `https://zugabot.ai`. Verified
    2026-07-19: that URL is the ZugaApp product frontend, not the Zugabot
    agent's A2A endpoint — it 200s with an HTML page, and the bridge (or
    this README's own smoke test) fails with a JSON error against it. The
    agent's `/a2a` + `/.well-known/agent.json` only exist wherever the
-   operator's Zugabot daemon actually runs (e.g. a LAN IP:port) — ask them
-   for that, not the public product URL.
+   operator's Zugabot daemon actually runs (e.g. a LAN IP:port) — use
+   that, not the public product URL.
 
-Keep the secret out of git. Store in your OS keychain or a local `.env`.
+Keep the key out of git. Store in your OS keychain or a local `.env`.
 
 ## Install
 
@@ -45,12 +54,12 @@ Set two environment variables:
 
 ```bash
 # Linux/macOS
-export ZUGABOT_A2A_TOKEN="friend-pc:<your-secret>"
-export ZUGABOT_A2A_URL="http://<operator-supplied-host>:<port>"  # ask the operator -- see above
+export ZUGABOT_A2A_TOKEN="<operator-key>"
+export ZUGABOT_A2A_URL="http://<zugabot-host>:<port>"  # see above
 
 # Windows PowerShell
-$env:ZUGABOT_A2A_TOKEN = "friend-pc:<your-secret>"
-$env:ZUGABOT_A2A_URL   = "http://<operator-supplied-host>:<port>"
+$env:ZUGABOT_A2A_TOKEN = "<operator-key>"
+$env:ZUGABOT_A2A_URL   = "http://<zugabot-host>:<port>"
 ```
 
 `ZUGABOT_A2A_URL` code-defaults to `https://zugabot.ai` if unset, but that
@@ -109,7 +118,7 @@ Example Claude Code prompts once wired:
 | Symptom                                   | Fix                                                       |
 |-------------------------------------------|-----------------------------------------------------------|
 | `ERROR: set ZUGABOT_A2A_TOKEN`            | Env var missing in the shell you launched Claude from.    |
-| `auth rejected — check ZUGABOT_A2A_TOKEN` | Wrong `client_id:secret`, or operator revoked your seat.  |
+| `auth rejected — check ZUGABOT_A2A_TOKEN` | Not the same string as the server's `ZUGABOT_A2A_TOKEN`.  |
 | `[task failed] unknown skill`             | Skill id doesn't exist: re-run `list_zugabot_skills`.     |
 | `[task failed] ...`                       | The skill ran and failed; the text says why.              |
 | `did not answer within 300s`              | It may still be running. Check before you send it again.  |
@@ -121,8 +130,9 @@ Example Claude Code prompts once wired:
   is written to disk.
 - Traffic uses whatever `ZUGABOT_A2A_URL` says. A plain `http://` address on your own network is NOT
   encrypted, and the token travels with every call: use `https://` anywhere else.
-- The server logs every call by `client_id`.
-- Rotating your secret = ask the Zugabot operator to re-issue; update your env.
+- One shared key, so the server's call log cannot say who made a call.
+- Rotating the key = change `ZUGABOT_A2A_TOKEN` on the server, then in every
+  place that uses it.
 
 ## Protocol references
 
