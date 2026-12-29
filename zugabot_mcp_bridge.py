@@ -6,7 +6,7 @@ this process translates each tool call into an A2A JSON-RPC SendMessage.
 
 Config (env):
     ZUGABOT_A2A_URL    Base URL of the Zugabot A2A server   (default: https://zugabot.ai)
-    ZUGABOT_A2A_TOKEN  Bearer credential as `client_id:secret` (required)
+    ZUGABOT_A2A_TOKEN  The one operator key, same string as on the server (required)
 
 Run:
     python zugabot_mcp_bridge.py          # stdio MCP server
@@ -39,7 +39,7 @@ A2A_TOKEN = os.environ.get("ZUGABOT_A2A_TOKEN", "").strip()
 
 if not A2A_TOKEN:
     print(
-        "ERROR: set ZUGABOT_A2A_TOKEN=<client_id>:<secret> before starting the bridge.",
+        "ERROR: set ZUGABOT_A2A_TOKEN=<operator key> before starting the bridge.",
         file=sys.stderr,
     )
     sys.exit(2)
